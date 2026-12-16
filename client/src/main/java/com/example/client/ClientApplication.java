@@ -1,25 +1,18 @@
 package com.example.client;
 
-import org.springframework.amqp.core.AmqpTemplate;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
-import org.springframework.integration.amqp.dsl.Amqp;
-import org.springframework.integration.amqp.dsl.AmqpOutboundChannelAdapterSpec;
-import org.springframework.integration.dsl.DirectChannelSpec;
-import org.springframework.integration.dsl.IntegrationFlow;
-import org.springframework.integration.dsl.MessageChannels;
-import org.springframework.messaging.MessageChannel;
-import org.springframework.messaging.support.MessageBuilder;
-import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientManager;
-import org.springframework.security.oauth2.client.annotation.RegisteredOAuth2AuthorizedClient;
+import org.springframework.security.oauth2.client.annotation.ClientRegistrationId;
+import org.springframework.security.oauth2.client.web.client.support.OAuth2RestClientHttpServiceGroupConfigurer;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.web.service.annotation.GetExchange;
+import org.springframework.web.service.registry.ImportHttpServices;
 
-import java.util.Map;
-
+@ImportHttpServices(MessageClient.class)
 @SpringBootApplication
 public class ClientApplication {
 
@@ -27,45 +20,63 @@ public class ClientApplication {
         SpringApplication.run(ClientApplication.class, args);
     }
 
-    static final String Q = "requests";
-
     @Bean
-    IntegrationFlow outboundAmqpAdapter (AmqpTemplate amqpTemplate){
-        var messageHandlerSpec = Amqp
-                .outboundAdapter(amqpTemplate)
-                .routingKey(Q)
-                .exchangeName( Q);
-        return IntegrationFlow
-                .from(out())
-                .handle(messageHandlerSpec)
-                .get();
+    OAuth2RestClientHttpServiceGroupConfigurer oAuth2RestClientHttpServiceGroupConfigurer(
+            OAuth2AuthorizedClientManager auth2AuthorizedClientManager) {
+        return OAuth2RestClientHttpServiceGroupConfigurer.from(auth2AuthorizedClientManager);
     }
+}
 
-    @Bean
-    DirectChannelSpec out() {
-        return MessageChannels.direct();
-    }
+@ClientRegistrationId("spring")
+interface MessageClient {
 
+    @GetExchange("http://localhost:8081")
+    Message get();
 }
 
 @Controller
 @ResponseBody
-class ClientController {
+class MessageController {
 
-    private final MessageChannel out;
+    private final MessageClient mc;
 
-    ClientController(MessageChannel out) {
-        this.out = out;
+    MessageController(MessageClient mc) {
+        this.mc = mc;
     }
 
-    @GetMapping("/")
-    Map<String, Object> send(@RegisteredOAuth2AuthorizedClient ("spring") OAuth2AuthorizedClient client) {
-        var token = client.getAccessToken().getTokenValue();
-        var msg = MessageBuilder
-                .withPayload("josh")
-                .setHeader("jwt",  token)
-                .build();
-        this.out.send(msg);
-        return Map.of("sent", true);
+    @GetMapping("/message")
+    Message get(
+            //        @RegisteredOAuth2AuthorizedClient("spring") OAuth2AuthorizedClient client
+    ) {
+//        var token = client.getAccessToken().getTokenValue();
+        return this.mc.get();
     }
 }
+
+record Message(String message) {
+}
+
+/*
+@Component
+class MessageClient {
+
+    private final RestClient http;
+
+    MessageClient(RestClient.Builder http,
+                  OAuth2AuthorizedClientManager auth2AuthorizedClientManager) {
+        var interceptor = new OAuth2ClientHttpRequestInterceptor(auth2AuthorizedClientManager);
+        interceptor.setClientRegistrationIdResolver((x) -> "spring");
+        this.http = http
+                .requestInterceptor(interceptor)
+                .build();
+    }
+
+    Message get () {
+        return this.http
+                .get()
+                .uri("http://localhost:8081")
+//                .headers(h -> h.setBearerAuth(at))
+                .retrieve()
+                .body(Message.class);
+    }
+}*/
